@@ -1,7 +1,9 @@
 import type { GraphJSON } from '@/components/graph/Types';
+import { activeDocumentId, setDocumentSwitchGuard } from '@/modules/documentSession';
 import { getLiveGraphEditor } from '@/modules/graphEditorBridge';
+import { reportContexts } from '@/modules/reportContext';
 import router from '@/modules/router';
-import { computed, ref, shallowRef } from 'vue';
+import { computed, ref, shallowRef, watch } from 'vue';
 import { AgentToolEvent, runAgent } from './agent';
 import { AiApiError, AiChatMessage } from './client';
 import {
@@ -34,6 +36,7 @@ interface UndoSnapshot {
     graph: GraphJSON;
     afterSignature: string;
     prompt: string;
+    documentId: string;
 }
 
 const MAX_HISTORY_MESSAGES = 20;
@@ -53,6 +56,11 @@ export const chatStatusText = ref('');
 
 const undoSnapshot = shallowRef<UndoSnapshot | null>(null);
 export const canUndoLastAiChange = computed(() => undoSnapshot.value !== null && !chatBusy.value);
+
+setDocumentSwitchGuard(() => !chatBusy.value);
+watch(activeDocumentId, () => {
+    undoSnapshot.value = null;
+});
 export const undoPromptText = computed(() => undoSnapshot.value?.prompt ?? '');
 
 let apiHistory: AiChatMessage[] = [];
@@ -86,6 +94,8 @@ function contextNote(ctx: EditorContext) {
         nodeCount: graphNodes(ctx).length,
         edgeCount: graphEdges(ctx).length,
         selectedNodeId: selectedGraphNodeId(),
+        contextNoteCount: reportContexts.value.length,
+        problemDescriptionLoaded: Boolean(ctx.graph.graph.value.problemDescription?.trim()),
     });
 }
 
@@ -106,6 +116,7 @@ export async function sendChatPrompt(text: string, ctx: EditorContext) {
 
     const before = captureGraph(ctx);
     const beforeSignature = graphSignature(before);
+    const documentId = activeDocumentId.value;
     const assistant = pushEntry({ role: 'assistant', content: '', pending: true });
     const userContent = [...pendingNotes, contextNote(ctx), prompt].join('\n\n');
     pendingNotes = [];
@@ -159,7 +170,7 @@ export async function sendChatPrompt(text: string, ctx: EditorContext) {
 
         const afterSignature = graphSignature(captureGraph(ctx));
         if (afterSignature !== beforeSignature) {
-            undoSnapshot.value = { graph: before, afterSignature, prompt };
+            undoSnapshot.value = { graph: before, afterSignature, prompt, documentId };
             assistant.changedGraph = true;
             if (!completed) {
                 pendingNotes.push(
@@ -181,6 +192,10 @@ export function stopChatPrompt() {
 export function undoLastAiChange(ctx: EditorContext): boolean {
     const snapshot = undoSnapshot.value;
     if (!snapshot || chatBusy.value) return false;
+    if (snapshot.documentId !== activeDocumentId.value) {
+        undoSnapshot.value = null;
+        return false;
+    }
 
     const editedSince = graphSignature(captureGraph(ctx)) !== snapshot.afterSignature;
     if (

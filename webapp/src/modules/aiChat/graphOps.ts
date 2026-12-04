@@ -174,6 +174,7 @@ export function captureGraph(ctx: EditorContext): GraphJSON {
         ruleName: ctx.graph.graph.value.ruleName,
         ruleDescription: ctx.graph.graph.value.ruleDescription,
         ruleUuid: ctx.graph.graph.value.ruleUuid,
+        problemDescription: ctx.graph.graph.value.problemDescription,
     }) as GraphJSON;
 }
 

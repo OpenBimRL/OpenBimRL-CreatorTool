@@ -1,4 +1,4 @@
-import { buildCurrentSchema } from '@/ParserOpenBIMRL';
+import { buildCurrentSchema, createUniqueID } from '@/ParserOpenBIMRL';
 import type { CodeNodeData, CodePortConnectorType, CustomNode } from '@/components/graph/Types';
 import { compileScripts, isConnected as engineIsConnected } from '@/modules/apiConnection';
 import { isTruncatedNodeResult } from '@/modules/checkResultLimits';
@@ -6,14 +6,35 @@ import { appendConsole, consoleText } from '@/modules/checkSession';
 import { SCRIPT_TYPE_OPTIONS, validatePortName } from '@/modules/codeScaffold';
 import { getLiveGraphEditor } from '@/modules/graphEditorBridge';
 import { getFragments } from '@/modules/ifcViewer';
+import { nisoSectionText, readNisoDocument } from '@/modules/nisoSts';
 import {
     availableLibraries,
     currentLibraryName,
     instantiateLibraryNode,
 } from '@/modules/nodeLibrary';
+import { reportContexts, type ReportContextTargetKind } from '@/modules/reportContext';
+import { collectReportTargets, targetKindLabel } from '@/modules/reportTargets';
 import router from '@/modules/router';
 import { viewerSelectedGuid, viewerSelectedModelIdMap } from '@/modules/viewerElementSelection';
 import { Edge, isNode, Position } from '@vue-flow/core';
+import {
+    CheckEditError,
+    type EditableResultSet,
+    type EditableSubCheck,
+    removeResultSet,
+    removeRule,
+    removeRuleSet,
+    removeSubCheck,
+    resultSetWarnings,
+    ruleLabels,
+    summarizeNode,
+    summarizeResultSet,
+    summarizeSubCheck,
+    upsertResultSet,
+    upsertRule,
+    upsertRuleSet,
+    upsertSubCheck,
+} from './checkEdits';
 import type { AiToolDefinition } from './client';
 import {
     captureGraph,
@@ -76,6 +97,19 @@ function stringArg(args: ToolArgs, key: string): string {
 function optionalString(args: ToolArgs, key: string): string | undefined {
     const value = args[key];
     if (value === undefined || value === null || value === '') return undefined;
+    return typeof value === 'string' ? value : String(value);
+}
+
+/** Like optionalString, but an explicit empty string is kept so a field can be cleared. */
+function providedString(args: ToolArgs, key: string): string | undefined {
+    if (
+        !Object.prototype.hasOwnProperty.call(args, key) ||
+        args[key] === undefined ||
+        args[key] === null
+    ) {
+        return undefined;
+    }
+    const value = args[key];
     return typeof value === 'string' ? value : String(value);
 }
 
@@ -529,6 +563,32 @@ const scriptPortsParam = {
     },
 };
 
+function modelChecks(ctx: EditorContext) {
+    const graph = ctx.graph.graph.value;
+    if (!Array.isArray(graph.subChecks)) graph.subChecks = [];
+    if (!Array.isArray(graph.resultSets)) graph.resultSets = [];
+    return {
+        subChecks: graph.subChecks as EditableSubCheck[],
+        resultSets: graph.resultSets as EditableResultSet[],
+    };
+}
+
+function runCheckEdit<T>(body: () => T): T {
+    try {
+        return body();
+    } catch (error) {
+        if (error instanceof CheckEditError) throw new ToolError(error.message);
+        throw error;
+    }
+}
+
+function identifierLabels(ctx: EditorContext): string[] {
+    return graphNodes(ctx)
+        .filter(node => node.type === 'ruleIdentifier')
+        .map(node => node.data?.label)
+        .filter((label): label is string => Boolean(label));
+}
+
 const TOOL_SPECS: ToolSpec[] = [
     {
         name: 'get_graph_overview',
@@ -849,7 +909,7 @@ const TOOL_SPECS: ToolSpec[] = [
     {
         name: 'get_model_checks',
         description:
-            'Read-only: model sub checks (applicability + rules that compare rule identifiers) and result sets, as edited in the Sub Checks view.',
+            'Read model sub checks (applicability and rules) and result sets. Edit them with upsert_sub_check, upsert_rule, upsert_rule_set, upsert_result_set and the remove_* tools.',
         parameters: {
             type: 'object',
             properties: { max_chars: { type: 'integer', description: 'Default 6000.' } },
@@ -864,6 +924,344 @@ const TOOL_SPECS: ToolSpec[] = [
                 numberArg(args, 'max_chars', 6000, 500, 20_000),
             );
             return { truncated: preview.truncated, json: preview.text };
+        },
+    },
+    {
+        name: 'get_report_contexts',
+        description:
+            'Read-only. Context notes the user wrote on the Report page for rule identifiers, rule sets, and sub checks. Not part of the graph. You cannot add, edit, or delete these notes.',
+        parameters: { type: 'object', properties: {} },
+        run: (_args, ctx) => {
+            const targets = collectReportTargets(ctx.graph.graph.value);
+            const known = new Map(
+                (Object.keys(targets) as ReportContextTargetKind[]).flatMap(kind =>
+                    targets[kind].map(option => [option.key, { kind, option }] as const),
+                ),
+            );
+            const notes = reportContexts.value.map(entry => {
+                const match = known.get(entry.targetKey);
+                return {
+                    kind: targetKindLabel(entry.targetKind),
+                    label: match?.option.label ?? entry.targetLabel,
+                    ...(match?.option.hint ? { where: match.option.hint } : {}),
+                    context: entry.context,
+                };
+            });
+            return { note_count: notes.length, notes, writable: false };
+        },
+    },
+    {
+        name: 'get_problem_description',
+        description:
+            'Read-only. The general problem description is the NISO STS XML document the user loaded on the Report page. With no arguments, returns the title, reference, foreword, scope, section list, and short embedded rule descriptions. Pass section (id, label, or title) to read that section, including tables. You cannot edit this document.',
+        parameters: {
+            type: 'object',
+            properties: {
+                section: {
+                    type: 'string',
+                    description:
+                        'Section id, label, or title from a previous overview. Omit for the overview.',
+                },
+                max_chars: {
+                    type: 'integer',
+                    description: 'Section text limit. Default 8000, max 20000.',
+                },
+            },
+        },
+        run: (args, ctx) => {
+            const xml = ctx.graph.graph.value.problemDescription?.trim();
+            if (!xml) {
+                return {
+                    present: false,
+                    hint: 'No problem description is loaded. The user can load a NISO STS XML file on the Report page.',
+                };
+            }
+            try {
+                const section = optionalString(args, 'section');
+                if (!section) {
+                    const document = readNisoDocument(xml);
+                    return {
+                        present: true,
+                        writable: false,
+                        title: document.title,
+                        reference: document.reference,
+                        language: document.language,
+                        foreword: document.foreword,
+                        scope: document.scope,
+                        sections: document.sections,
+                        embedded: document.embedded.map(rule => ({
+                            rule: rule.rule,
+                            description: rule.description,
+                        })),
+                    };
+                }
+                const found = nisoSectionText(xml, section);
+                const limit = numberArg(args, 'max_chars', 12_000, 500, 20_000);
+                const truncated = found.text.length > limit;
+                return {
+                    present: true,
+                    writable: false,
+                    id: found.id,
+                    label: found.label,
+                    title: found.title,
+                    truncated,
+                    text: truncated ? `${found.text.slice(0, limit)}…` : found.text,
+                    embedded: found.embedded.map(rule => ({
+                        rule: rule.rule,
+                        description: rule.description,
+                        data: rule.data,
+                    })),
+                };
+            } catch (error) {
+                throw new ToolError(error instanceof Error ? error.message : String(error));
+            }
+        },
+    },
+    {
+        name: 'upsert_sub_check',
+        description:
+            'Create or rename a model sub check. Omit sub_check to create (name required). Pass sub_check (current name or label) and name to rename. Read get_model_checks first.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: {
+                sub_check: {
+                    type: 'string',
+                    description: 'Existing sub check name or label. Omit to create.',
+                },
+                name: { type: 'string', description: 'Display name. Required when creating.' },
+            },
+        },
+        run: (args, ctx) => {
+            const { subChecks } = modelChecks(ctx);
+            const { created, subCheck } = runCheckEdit(() =>
+                upsertSubCheck(
+                    subChecks,
+                    {
+                        subCheck: optionalString(args, 'sub_check'),
+                        name: providedString(args, 'name'),
+                    },
+                    createUniqueID,
+                ),
+            );
+            return { ok: true, created, sub_check: summarizeSubCheck(subCheck) };
+        },
+    },
+    {
+        name: 'remove_sub_check',
+        description:
+            'Delete a sub check and the rules inside it. Result sets that filter on those rules are left in place.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: {
+                sub_check: { type: 'string', description: 'Sub check name or label.' },
+            },
+            required: ['sub_check'],
+        },
+        run: (args, ctx) => {
+            const { subChecks, resultSets } = modelChecks(ctx);
+            const removed = runCheckEdit(() =>
+                removeSubCheck(subChecks, stringArg(args, 'sub_check')),
+            );
+            const labels = new Set(ruleLabels(subChecks));
+            const dangling = resultSets.flatMap(resultSet =>
+                resultSetWarnings(resultSet, [], [...labels]).filter(warning =>
+                    warning.startsWith('filter refers'),
+                ),
+            );
+            return {
+                ok: true,
+                removed: removed.name,
+                ...(dangling.length ? { warnings: dangling } : {}),
+            };
+        },
+    },
+    {
+        name: 'upsert_rule',
+        description:
+            'Create or update a rule inside a sub check. label is the id result-set filters use (for example check01). On create, sub_check, operand1 and operand2 are required. section is "rules" (default) or "applicability". parent is the rule set label when the rule should be nested; take it from get_model_checks. operand1 is usually a rule identifier; operand2 is the compared value. quantifier: exists (default), all, notexists, notall, undefined. operator: equals (default), notequals, greaterthan, greaterorequals, lessthan, lessorequals.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: {
+                label: { type: 'string' },
+                sub_check: {
+                    type: 'string',
+                    description: 'Sub check name or label. Required when creating.',
+                },
+                section: {
+                    type: 'string',
+                    description: '"rules" or "applicability". Used when creating.',
+                },
+                parent: {
+                    type: 'string',
+                    description: 'Rule set label to nest under. Used when creating.',
+                },
+                quantifier: { type: 'string' },
+                operator: { type: 'string' },
+                operand1: { type: 'string' },
+                operand2: { type: 'string' },
+            },
+            required: ['label'],
+        },
+        run: (args, ctx) => {
+            const { subChecks } = modelChecks(ctx);
+            const { created, rule } = runCheckEdit(() =>
+                upsertRule(subChecks, {
+                    label: stringArg(args, 'label'),
+                    subCheck: optionalString(args, 'sub_check'),
+                    section: optionalString(args, 'section'),
+                    parent: optionalString(args, 'parent'),
+                    quantifier: providedString(args, 'quantifier'),
+                    operator: providedString(args, 'operator'),
+                    operand1: providedString(args, 'operand1'),
+                    operand2: providedString(args, 'operand2'),
+                }),
+            );
+            return { ok: true, created, rule: summarizeNode(rule) };
+        },
+    },
+    {
+        name: 'remove_rule',
+        description: 'Delete one rule by its label.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: { label: { type: 'string' } },
+            required: ['label'],
+        },
+        run: (args, ctx) => {
+            const { subChecks } = modelChecks(ctx);
+            const removed = runCheckEdit(() => removeRule(subChecks, stringArg(args, 'label')));
+            return { ok: true, removed: removed.label };
+        },
+    },
+    {
+        name: 'upsert_rule_set',
+        description:
+            'Create or update a rule set that combines child rules. operator: and (default), or, xor, nand. Pass label to update an existing set. On create, sub_check is required; parent nests the new set under another rule set. Put rules inside it with upsert_rule parent.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: {
+                label: {
+                    type: 'string',
+                    description: 'Existing label to update, or the label to assign when creating.',
+                },
+                sub_check: { type: 'string', description: 'Required when creating.' },
+                section: {
+                    type: 'string',
+                    description: '"rules" or "applicability". Used when creating.',
+                },
+                parent: {
+                    type: 'string',
+                    description: 'Parent rule set label. Used when creating.',
+                },
+                operator: { type: 'string' },
+            },
+        },
+        run: (args, ctx) => {
+            const { subChecks } = modelChecks(ctx);
+            const { created, ruleSet } = runCheckEdit(() =>
+                upsertRuleSet(
+                    subChecks,
+                    {
+                        label: providedString(args, 'label'),
+                        subCheck: optionalString(args, 'sub_check'),
+                        section: optionalString(args, 'section'),
+                        parent: optionalString(args, 'parent'),
+                        operator: providedString(args, 'operator'),
+                    },
+                    createUniqueID,
+                ),
+            );
+            return { ok: true, created, rule_set: summarizeNode(ruleSet) };
+        },
+    },
+    {
+        name: 'remove_rule_set',
+        description: 'Delete a rule set and the rules nested inside it.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: { label: { type: 'string' } },
+            required: ['label'],
+        },
+        run: (args, ctx) => {
+            const { subChecks } = modelChecks(ctx);
+            const removed = runCheckEdit(() => removeRuleSet(subChecks, stringArg(args, 'label')));
+            return {
+                ok: true,
+                removed: removed.label,
+                removed_children: removed.rulesOrRuleSets.length,
+            };
+        },
+    },
+    {
+        name: 'upsert_result_set',
+        description:
+            'Create or update a result set. elements is a rule identifier name. filter is one rule label or several combined with AND / OR, for example "check05 AND check03". Omit result_set to create (name required). Pass result_set (current name or label) to update.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: {
+                result_set: {
+                    type: 'string',
+                    description: 'Existing result set name or label. Omit to create.',
+                },
+                name: { type: 'string' },
+                elements: {
+                    type: 'string',
+                    description: 'Rule identifier whose elements are filtered.',
+                },
+                filter: { type: 'string', description: 'Rule labels combined with AND or OR.' },
+            },
+        },
+        run: (args, ctx) => {
+            const { subChecks, resultSets } = modelChecks(ctx);
+            const { created, resultSet } = runCheckEdit(() =>
+                upsertResultSet(
+                    resultSets,
+                    {
+                        resultSet: optionalString(args, 'result_set'),
+                        name: providedString(args, 'name'),
+                        elements: providedString(args, 'elements'),
+                        filter: providedString(args, 'filter'),
+                    },
+                    createUniqueID,
+                ),
+            );
+            const warnings = resultSetWarnings(
+                resultSet,
+                identifierLabels(ctx),
+                ruleLabels(subChecks),
+            );
+            return {
+                ok: true,
+                created,
+                result_set: summarizeResultSet(resultSet),
+                ...(warnings.length ? { warnings } : {}),
+            };
+        },
+    },
+    {
+        name: 'remove_result_set',
+        description: 'Delete a result set by name or label.',
+        mutates: true,
+        parameters: {
+            type: 'object',
+            properties: {
+                result_set: { type: 'string', description: 'Result set name or label.' },
+            },
+            required: ['result_set'],
+        },
+        run: (args, ctx) => {
+            const { resultSets } = modelChecks(ctx);
+            const removed = runCheckEdit(() =>
+                removeResultSet(resultSets, stringArg(args, 'result_set')),
+            );
+            return { ok: true, removed: removed.name };
         },
     },
     {

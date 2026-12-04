@@ -46,6 +46,7 @@
 import {
     Cog6ToothIcon,
     CubeTransparentIcon,
+    DocumentChartBarIcon,
     HomeModernIcon,
     ShieldCheckIcon,
 } from '@heroicons/vue/24/outline';
@@ -60,6 +61,7 @@ const navItems = [
     { to: '/', label: 'Graph', icon: CubeTransparentIcon },
     { to: '/checks', label: 'Sub Checks', icon: ShieldCheckIcon },
     { to: '/viewer', label: 'Model Viewer', icon: HomeModernIcon },
+    { to: '/report', label: 'Report', icon: DocumentChartBarIcon },
     { to: '/settings', label: 'Settings', icon: Cog6ToothIcon },
 ];
 </script>

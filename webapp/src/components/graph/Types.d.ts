@@ -10,6 +10,8 @@ export interface GraphJSON {
     ruleName?: string;
     ruleDescription?: string;
     ruleUuid?: string;
+    /** General problem description as a NISO STS XML document. The assistant can read it, not edit it. */
+    problemDescription?: string;
 }
 
 // Nodes

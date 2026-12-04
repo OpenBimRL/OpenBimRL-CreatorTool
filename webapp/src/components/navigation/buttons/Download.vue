@@ -11,12 +11,18 @@
 import Parser, { buildCurrentSchema } from '@/ParserOpenBIMRL';
 import { GraphInject } from '@/components/graph/Types';
 import { graphInjectionKey, parserInjectionKey } from '@/keys';
+import { activeDocumentLabel, flushActiveGraph } from '@/modules/documentSession';
 import { Ref, inject, ref } from 'vue';
 import { DropdownButton } from '..';
 import type { DropdownProps } from '../Types';
 
 const parser = inject(parserInjectionKey) as Parser;
 const { graph } = inject(graphInjectionKey) as GraphInject;
+
+const downloadBase = () => {
+    flushActiveGraph();
+    return activeDocumentLabel.value.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'graph';
+};
 
 const downloadFile = (filedata: string, filename: string) => {
     var element = document.createElement('a');
@@ -32,8 +38,14 @@ const downloadFile = (filedata: string, filename: string) => {
 };
 
 const downloadModalItems: Ref<DropdownProps> = ref({
-    XML: () => downloadFile(buildCurrentSchema(parser, graph.value), 'graph.openbimrl'),
-    JSON: () => downloadFile(JSON.stringify(graph.value), 'graph.json'),
+    XML: () => {
+        const name = downloadBase();
+        downloadFile(buildCurrentSchema(parser, graph.value), `${name}.openbimrl`);
+    },
+    JSON: () => {
+        const name = downloadBase();
+        downloadFile(JSON.stringify(graph.value), `${name}.json`);
+    },
 });
 </script>
 

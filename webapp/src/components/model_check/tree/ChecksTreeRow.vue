@@ -45,6 +45,15 @@
             {{ node.text }}
         </button>
 
+        <span
+            v-if="outcome || failedRule"
+            class="shrink-0"
+            :class="outcomeBadgeClass"
+            :title="outcomeTitle"
+        >
+            {{ outcomeLabel }}
+        </span>
+
         <div
             class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/checks-row:opacity-100"
         >
@@ -71,6 +80,16 @@
 </template>
 
 <script setup lang="ts">
+import { graphInjectionKey } from '@/keys';
+import type { GraphInject } from '@/components/graph/Types';
+import {
+    checkStatusBadgeClass,
+    checkStatusLabel,
+    failedRuleLine,
+    outcomeForNamedItem,
+    resultSetOutcomes,
+    subCheckOutcomes,
+} from '@/modules/checkOutcomes';
 import {
     ChevronRightIcon,
     DocumentTextIcon,
@@ -81,7 +100,7 @@ import {
     TableCellsIcon,
     TrashIcon,
 } from '@heroicons/vue/24/outline';
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
 import type { TreeNode } from './Types';
 
 const props = defineProps<{
@@ -99,6 +118,36 @@ defineEmits<{
 }>();
 
 const depth = computed(() => props.depth ?? 0);
+const graphInject = inject(graphInjectionKey, null) as GraphInject | null;
+
+const outcome = computed(() => {
+    const data = props.node.data;
+    const graph = graphInject?.graph.value;
+    if (!data || !graph) return undefined;
+    if (props.node.type === 'subCheck') {
+        return outcomeForNamedItem(graph.subChecks, data, subCheckOutcomes.value);
+    }
+    if (props.node.type === 'resultSet') {
+        return outcomeForNamedItem(graph.resultSets, data, resultSetOutcomes.value);
+    }
+    return undefined;
+});
+
+const failedRule = computed(() => {
+    const graph = graphInject?.graph.value;
+    if (!graph || props.node.type !== 'rule' || !props.node.data) return undefined;
+    return failedRuleLine(graph.subChecks, props.node.data, subCheckOutcomes.value);
+});
+
+const outcomeLabel = computed(() => {
+    if (failedRule.value) return 'Failed';
+    return outcome.value ? checkStatusLabel(outcome.value.status) : '';
+});
+const outcomeBadgeClass = computed(() => {
+    if (failedRule.value) return checkStatusBadgeClass('FAILED');
+    return outcome.value ? checkStatusBadgeClass(outcome.value.status) : '';
+});
+const outcomeTitle = computed(() => failedRule.value || outcome.value?.detail || '');
 
 const iconComponent = computed(() => {
     switch (props.node.type) {

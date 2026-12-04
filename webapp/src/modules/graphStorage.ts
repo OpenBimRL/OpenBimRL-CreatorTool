@@ -102,8 +102,14 @@ export function toPersistedGraph(graph: GraphJSON): GraphJSON {
 
     return {
         elements: [...nodes, ...edges],
-        subChecks: graph.subChecks,
-        resultSets: graph.resultSets,
+        subChecks: graph.subChecks ?? [],
+        resultSets: graph.resultSets ?? [],
+        ...(graph.ruleName?.trim() ? { ruleName: graph.ruleName } : {}),
+        ...(graph.ruleDescription?.trim() ? { ruleDescription: graph.ruleDescription } : {}),
+        ...(graph.ruleUuid?.trim() ? { ruleUuid: graph.ruleUuid } : {}),
+        ...(graph.problemDescription?.trim()
+            ? { problemDescription: graph.problemDescription }
+            : {}),
     };
 }
 
@@ -141,10 +147,12 @@ export function saveGraph(graph: GraphJSON): void {
     window.localStorage.setItem(GRAPH_STORAGE_KEY, serializeGraphForStorage(graph));
 }
 
+/** Legacy single-file autosave. Open files are persisted by documentSession instead. */
 export function enableGraphPersistence(): void {
     persistenceReady = true;
 }
 
+/** Legacy single-file autosave. Open files are persisted by documentSession instead. */
 export function setupGraphPersistence(graph: Ref<GraphJSON>): void {
     if (typeof window === 'undefined') return;
 

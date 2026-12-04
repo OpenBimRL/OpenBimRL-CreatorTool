@@ -358,7 +358,7 @@ export default class Parser {
                 parent.appendChild(nodeRule);
             }
 
-            if (ruleOrRuleSet.type !== 'ruleSet') return;
+            if (ruleOrRuleSet.type !== 'ruleSet') continue;
 
             const ruleSet = ruleOrRuleSet as RuleSet;
             const nodeRules = xmlDoc.createElementNS('http://inf.bi.rub.de/OpenBimRL', 'Rules');

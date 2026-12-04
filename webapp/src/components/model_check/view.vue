@@ -19,7 +19,10 @@
                     Sub Checks &amp; Result Sets
                 </h1>
                 <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    Browse and edit validation rules
+                    {{
+                        outcomeSummary ||
+                        'Browse and edit validation rules. Run a check to see pass or fail here.'
+                    }}
                 </p>
             </div>
             <div class="min-h-0 flex-1 overflow-y-auto p-3">
@@ -63,7 +66,16 @@
                             <component :is="typeIcon" class="h-5 w-5" />
                         </span>
                         <div class="min-w-0 flex-1">
-                            <span :class="typeBadgeClass">{{ typeLabel }}</span>
+                            <span class="inline-flex flex-wrap items-center gap-2">
+                                <span :class="typeBadgeClass">{{ typeLabel }}</span>
+                                <span
+                                    v-if="selectedOutcome"
+                                    :class="selectedOutcomeBadgeClass"
+                                    :title="selectedOutcome.detail"
+                                >
+                                    {{ selectedOutcomeLabel }}
+                                </span>
+                            </span>
                             <h2
                                 class="mt-2 truncate text-xl font-semibold text-default-dark dark:text-slate-100"
                             >
@@ -77,7 +89,107 @@
                 </header>
 
                 <div class="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-                    <div class="mx-auto w-full max-w-3xl">
+                    <div class="mx-auto w-full max-w-3xl space-y-5">
+                        <section v-if="selectedOutcome" class="card !p-5">
+                            <div class="flex items-start justify-between gap-3">
+                                <div>
+                                    <h3
+                                        class="text-sm font-semibold text-default-dark dark:text-slate-100"
+                                    >
+                                        Check result
+                                    </h3>
+                                    <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                        From the latest check in this session.
+                                    </p>
+                                </div>
+                                <span :class="selectedOutcomeBadgeClass">{{
+                                    selectedOutcomeLabel
+                                }}</span>
+                            </div>
+                            <dl
+                                v-if="selectedResultSet"
+                                class="mt-4 grid gap-3 text-sm sm:grid-cols-2"
+                            >
+                                <div v-if="selectedResultSet.elements">
+                                    <dt class="text-xs text-slate-500 dark:text-slate-400">
+                                        Elements
+                                    </dt>
+                                    <dd class="mt-0.5 text-slate-800 dark:text-slate-200">
+                                        {{ selectedResultSet.elements }}
+                                    </dd>
+                                </div>
+                                <div v-if="selectedResultSet.filter">
+                                    <dt class="text-xs text-slate-500 dark:text-slate-400">
+                                        Filter
+                                    </dt>
+                                    <dd class="mt-0.5 text-slate-800 dark:text-slate-200">
+                                        {{ selectedResultSet.filter }}
+                                    </dd>
+                                </div>
+                                <div>
+                                    <dt class="text-xs text-slate-500 dark:text-slate-400">
+                                        Matched
+                                    </dt>
+                                    <dd class="mt-0.5 text-slate-800 dark:text-slate-200">
+                                        {{ selectedResultSet.matched }} of
+                                        {{ selectedResultSet.total }}
+                                    </dd>
+                                </div>
+                            </dl>
+                            <p
+                                v-if="selectedOutcome.detail"
+                                class="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-slate-700 dark:text-slate-300"
+                            >
+                                {{ selectedOutcome.detail }}
+                            </p>
+                            <div v-if="selectedFailedRules.length" class="mt-4">
+                                <h4
+                                    class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                                >
+                                    Failed rules
+                                </h4>
+                                <ul
+                                    class="mt-2 space-y-1 text-sm leading-relaxed text-slate-800 dark:text-slate-200"
+                                >
+                                    <li v-for="line in selectedFailedRules" :key="line">
+                                        {{ line }}
+                                    </li>
+                                </ul>
+                            </div>
+                            <div v-if="selectedFailedItems.length" class="mt-4">
+                                <h4
+                                    class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
+                                >
+                                    {{
+                                        selectedResultSet
+                                            ? 'Rejected by the filter'
+                                            : 'Failed elements'
+                                    }}
+                                </h4>
+                                <ul
+                                    class="mt-2 space-y-1 text-sm leading-relaxed text-slate-800 dark:text-slate-200"
+                                >
+                                    <li v-for="line in selectedFailedItems" :key="line">
+                                        {{ line }}
+                                    </li>
+                                </ul>
+                            </div>
+                        </section>
+                        <section v-else-if="selectedFailedRule" class="card !p-5">
+                            <div class="flex items-start justify-between gap-3">
+                                <h3
+                                    class="text-sm font-semibold text-default-dark dark:text-slate-100"
+                                >
+                                    Check result
+                                </h3>
+                                <span class="badge-danger">Failed</span>
+                            </div>
+                            <p
+                                class="mt-3 text-sm leading-relaxed text-slate-800 dark:text-slate-200"
+                            >
+                                {{ selectedFailedRule }}
+                            </p>
+                        </section>
                         <RuleSetForm
                             v-if="currentNode.type === RuleOrRuleSetType.RULESET"
                             :rule-set="(currentNode.data as RuleSet)"
@@ -129,6 +241,16 @@
 <script setup lang="ts">
 import { graphInjectionKey } from '@/keys';
 import {
+    checkStatusBadgeClass,
+    checkStatusLabel,
+    failedRuleLine,
+    isResultSetOutcome,
+    outcomeForNamedItem,
+    resultSetOutcomes,
+    subCheckOutcomes,
+    summarizeOutcomeCounts,
+} from '@/modules/checkOutcomes';
+import {
     ChevronRightIcon,
     CursorArrowRaysIcon,
     DocumentTextIcon,
@@ -136,7 +258,7 @@ import {
     Squares2X2Icon,
     TableCellsIcon,
 } from '@heroicons/vue/24/outline';
-import { computed, inject, onUnmounted, ref } from 'vue';
+import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import type { GraphInject, ResultSet, Rule, RuleSet, SubCheck } from '../graph/Types';
 import { RuleOrRuleSetType } from '../graph/enums';
 import { ResultSetForm, RuleForm, RuleSetForm, SubCheckForm } from './forms';
@@ -175,6 +297,60 @@ onUnmounted(mouseResizeStop);
 
 const tree = ref<ITree | null>(null);
 const currentNode = ref<TreeNode | null>(null);
+
+watch(
+    () => graph.value,
+    () => {
+        currentNode.value = null;
+    },
+);
+
+const outcomeSummary = computed(() =>
+    summarizeOutcomeCounts(subCheckOutcomes.value, resultSetOutcomes.value),
+);
+
+const selectedOutcome = computed(() => {
+    const node = currentNode.value;
+    if (!node?.data) return undefined;
+    if (node.type === 'subCheck') {
+        return outcomeForNamedItem(graph.value.subChecks, node.data, subCheckOutcomes.value);
+    }
+    if (node.type === 'resultSet') {
+        return outcomeForNamedItem(graph.value.resultSets, node.data, resultSetOutcomes.value);
+    }
+    return undefined;
+});
+
+const selectedResultSet = computed(() =>
+    selectedOutcome.value && isResultSetOutcome(selectedOutcome.value)
+        ? selectedOutcome.value
+        : undefined,
+);
+const selectedOutcomeLabel = computed(() =>
+    selectedOutcome.value ? checkStatusLabel(selectedOutcome.value.status) : '',
+);
+const selectedOutcomeBadgeClass = computed(() =>
+    selectedOutcome.value ? checkStatusBadgeClass(selectedOutcome.value.status) : '',
+);
+
+const selectedFailedRules = computed(() => {
+    const outcome = selectedOutcome.value;
+    if (!outcome || isResultSetOutcome(outcome)) return [];
+    return outcome.failedRules ?? [];
+});
+
+const selectedFailedItems = computed(() => {
+    const outcome = selectedOutcome.value;
+    if (!outcome) return [];
+    if (isResultSetOutcome(outcome)) return outcome.rejected ?? [];
+    return outcome.failedItems ?? [];
+});
+
+const selectedFailedRule = computed(() => {
+    const node = currentNode.value;
+    if (!node?.data || node.type !== RuleOrRuleSetType.RULE) return undefined;
+    return failedRuleLine(graph.value.subChecks, node.data, subCheckOutcomes.value);
+});
 
 const typeLabel = computed(() => {
     if (!currentNode.value) return '';

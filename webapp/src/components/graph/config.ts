@@ -1,5 +1,5 @@
 import json from '@/assets/graph/defaultGraphExample.json';
-import { setupGraphPersistence } from '@/modules/graphStorage';
+import { bindDocumentSession } from '@/modules/documentSession';
 import { Edge, GraphNode, NodeTypesObject } from '@vue-flow/core';
 import { Ref, markRaw, ref } from 'vue';
 import type { CustomNode, GraphInject, GraphJSON, GraphResetCallback } from './Types';
@@ -32,9 +32,9 @@ export function initialGraph(): GraphInject {
         graphResetCallbacks.forEach(cb => cb());
     };
 
-    setupGraphPersistence(graph);
-
-    return { graph, updateGraph, registerResetCallback, resetGraph };
+    const graphApi = { graph, updateGraph, registerResetCallback, resetGraph };
+    bindDocumentSession(graphApi);
+    return graphApi;
 }
 
 export function getMinimapNodeColor(node: GraphNode): string {

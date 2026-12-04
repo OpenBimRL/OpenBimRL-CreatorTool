@@ -1,0 +1,18 @@
+STS Viewer stylesheets and stylesheet (sts-view10.xsl, fallback.xsl,
+sts-tags-and-names.xsl, sts-html.css) are from the NIST XSLT Blender project:
+
+https://github.com/usnistgov/xslt-blender/tree/nist-pages/sts-viewer
+
+NIST-developed software is provided by NIST as a public service and is not
+subject to copyright protection within the United States. See
+https://www.nist.gov/open/license#software
+and the XSLT Blender LICENSE.md. Modified works should say what changed:
+OpenBimRL changed one line in sts-view10.xsl: the page heading also reads
+front/iso-meta/title-wrap, which NISO STS interchange documents use.
+xsl:import and xsl:include are inlined at runtime for the XSLT polyfill,
+with imported templates given a lower priority so import order is kept.
+
+The XSLT polyfill (public/xslt-polyfill.min.js, version 1.0.38) is separate
+software, BSD 3-Clause, Copyright (c) 2025 Mason Freed. Its license is
+public/xslt-polyfill.LICENSE.
+https://github.com/mfreed7/xslt_polyfill

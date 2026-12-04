@@ -4,6 +4,7 @@ export enum Routes {
     GRAPH = 'graph',
     CHECKS = 'checks',
     VIEWER = 'viewer',
+    REPORT = 'report',
     SETTINGS = 'settings',
 }
 
@@ -22,6 +23,11 @@ const routes: Array<RouteRecordRaw> = [
         path: '/viewer',
         name: Routes.VIEWER,
         component: () => import('@/components/viewer/IfcViewer.vue'),
+    },
+    {
+        path: '/report',
+        name: Routes.REPORT,
+        component: () => import('@/components/report/ReportView.vue'),
     },
     {
         path: '/settings',

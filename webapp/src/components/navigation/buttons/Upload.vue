@@ -23,18 +23,29 @@
 
 <script setup lang="ts">
 import Parser from '@/ParserOpenBIMRL';
-import { graphInjectionKey } from '@/keys';
-import { inject, ref } from 'vue';
+import { chatBusy } from '@/modules/aiChat/session';
+import { createDocument } from '@/modules/documentSession';
+import { ref } from 'vue';
 import { xml2js } from 'xml-js';
 import { DropdownButton } from '..';
-import type { GraphInject, ParseOptions } from '../../graph/Types';
+import type { ParseOptions } from '../../graph/Types';
 import { DropdownProps } from '../Types';
 
-const { resetGraph } = inject(graphInjectionKey) as GraphInject;
+const readUpload = async (
+    input: HTMLInputElement | null,
+): Promise<{ name: string; text: string }> => {
+    const file = input?.files?.[0];
+    if (!file) return Promise.reject('no files inserted');
+    const text = await file.text();
+    if (input) input.value = '';
+    return { name: file.name, text };
+};
 
-const getUploadedFile = async (input: HTMLInputElement | null): Promise<string> => {
-    if (!input?.files || input.files.length < 1) return Promise.reject('no files inserted');
-    return await input.files[0].text();
+const openUploaded = (name: string, graph: Parameters<typeof createDocument>[1]) => {
+    const base = name.replace(/\.[^.]+$/, '').trim() || 'Uploaded';
+    const label = graph?.ruleName?.trim() || base;
+    // Upload opens a new tab. The file that was active stays open.
+    void createDocument(label, graph);
 };
 
 const parser = new Parser();
@@ -48,14 +59,27 @@ const parseOptions: ParseOptions = {
 
 const uploadXMLInput = ref<HTMLInputElement | null>(null);
 const onXMLUpload = () => {
-    getUploadedFile(uploadXMLInput.value).then(content => {
-        resetGraph(parser.parse(xml2js(content, { compact: true }), parseOptions));
-    });
+    if (chatBusy.value) return;
+    readUpload(uploadXMLInput.value)
+        .then(({ name, text }) => {
+            openUploaded(name, parser.parse(xml2js(text, { compact: true }), parseOptions));
+        })
+        .catch(error => {
+            if (error === 'no files inserted') return;
+            window.alert(error instanceof Error ? error.message : 'The file could not be read.');
+        });
 };
 
 const uploadJSONInput = ref<HTMLInputElement | null>(null);
-const onJSONUpload = () =>
-    getUploadedFile(uploadJSONInput.value).then(content => resetGraph(JSON.parse(content)));
+const onJSONUpload = () => {
+    if (chatBusy.value) return;
+    readUpload(uploadJSONInput.value)
+        .then(({ name, text }) => openUploaded(name, JSON.parse(text)))
+        .catch(error => {
+            if (error === 'no files inserted') return;
+            window.alert(error instanceof Error ? error.message : 'The file could not be read.');
+        });
+};
 
 const uploadModalItems: DropdownProps = {
     XML: () => uploadXMLInput.value?.click(),

@@ -1,3 +1,5 @@
+import { aiChatSettings } from '@/modules/aiChat/settings';
+import type { ResultSetOutcome, SubCheckOutcome } from '@/modules/checkOutcomes';
 import { ref } from 'vue';
 
 const API_ENDPOINT_STORAGE_KEY = 'openbimrl.apiEndpoint';
@@ -56,6 +58,10 @@ interface CheckResult {
     checks: string;
     /** Script println / compile messages from the Engine. */
     console?: string[];
+    /** Named sub checks. Their status is what passes or fails the check. */
+    subChecks?: SubCheckOutcome[];
+    /** Named result sets evaluated against their element list and filter. */
+    resultSets?: ResultSetOutcome[];
 }
 
 export interface ScriptCompileReport {
@@ -78,6 +84,19 @@ export interface CheckGraphResponse {
     status: string;
     content: CheckResult | Error | null;
     glb: Uint8Array | null;
+    resultId: string;
+}
+
+export interface ResultReportContext {
+    targetType: string;
+    targetLabel: string;
+    context: string;
+}
+
+export interface ResultReportRequest {
+    title?: string;
+    ruleName?: string;
+    contexts: ResultReportContext[];
 }
 
 interface ApiFunctionHandle {
@@ -154,7 +173,36 @@ export async function checkGraph(
         status: json.status,
         content: json.content,
         glb,
+        resultId,
     };
+}
+
+export async function downloadResultReport(
+    resultId: string,
+    body: ResultReportRequest,
+    signal?: AbortSignal,
+): Promise<Blob> {
+    const response = await fetch(new URL(`/results/${resultId}/report`, apiEndpoint.value), {
+        method: 'POST',
+        headers: {
+            ...authHeaders(),
+            'Content-Type': 'application/json',
+            Accept: 'application/pdf',
+        },
+        body: JSON.stringify(body),
+        signal,
+    });
+    if (!response.ok) {
+        let message = response.statusText || 'Report failed';
+        try {
+            const data = (await response.json()) as { status?: string };
+            if (data.status) message = data.status;
+        } catch {
+            /* response was not JSON */
+        }
+        throw new Error(message);
+    }
+    return await response.blob();
 }
 
 export async function isConnected(): Promise<boolean> {
@@ -211,6 +259,137 @@ export async function compileScripts(
         throw new Error(response.status || 'Script compile failed');
     }
     return response.content;
+}
+
+export interface RequirementVersion {
+    documentId: string;
+    commitId: string;
+    message: string;
+    committedAt: string;
+}
+
+export interface RequirementDocumentSummary {
+    documentId: string;
+    name: string;
+    commitId: string;
+    message: string;
+    committedAt: string;
+}
+
+function optionalAiHeaders(): Record<string, string> {
+    try {
+        const apiKey = aiChatSettings.apiKey.trim();
+        const model = aiChatSettings.model.trim();
+        const baseUrl = aiChatSettings.baseUrl.trim().replace(/\/+$/, '');
+        if (!apiKey || !model || !baseUrl) return {};
+        const parsed = new URL(baseUrl);
+        if (parsed.protocol !== 'https:') return {};
+        return {
+            'X-AI-Api-Key': apiKey,
+            'X-AI-Base-Url': baseUrl,
+            'X-AI-Model': model,
+        };
+    } catch {
+        return {};
+    }
+}
+
+async function readApiError(response: Response): Promise<string> {
+    const text = await response.text();
+    if (!text) return response.statusText || 'Request failed';
+    try {
+        const data = JSON.parse(text) as { status?: string };
+        if (data.status && data.status !== 'ok') return data.status;
+    } catch {
+        /* body was XML or plain text */
+    }
+    return response.statusText || 'Request failed';
+}
+
+/** Saves the active OpenBIMRL XML and returns the Git commit created for it. */
+export async function saveRequirementVersion(
+    documentId: string,
+    xml: string,
+): Promise<RequirementVersion> {
+    let response: Response;
+    try {
+        response = await fetch(
+            new URL(`/requirements/${encodeURIComponent(documentId)}`, apiEndpoint.value),
+            {
+                method: 'POST',
+                headers: {
+                    ...authHeaders(),
+                    ...optionalAiHeaders(),
+                    'Content-Type': 'application/xml',
+                    Accept: 'application/json',
+                },
+                body: xml,
+            },
+        );
+    } catch {
+        throw new Error('Failed to fetch');
+    }
+    if (!response.ok) throw new Error(await readApiError(response));
+    const data = (await response.json()) as ApiAnswer<RequirementVersion | null>;
+    if (!data.content) throw new Error(data.status || 'Save failed');
+    return data.content;
+}
+
+/** Every requirements file stored by the engine, newest save first. */
+export async function listRequirementDocuments(): Promise<RequirementDocumentSummary[]> {
+    let response: Response;
+    try {
+        response = await fetch(new URL('/requirements', apiEndpoint.value), {
+            headers: { ...authHeaders(), Accept: 'application/json' },
+        });
+    } catch {
+        throw new Error('Failed to fetch');
+    }
+    if (!response.ok) throw new Error(await readApiError(response));
+    const data = (await response.json()) as ApiAnswer<RequirementDocumentSummary[] | null>;
+    return data.content ?? [];
+}
+
+export async function listRequirementVersions(documentId: string): Promise<RequirementVersion[]> {
+    let response: Response;
+    try {
+        response = await fetch(
+            new URL(`/requirements/${encodeURIComponent(documentId)}/versions`, apiEndpoint.value),
+            {
+                headers: { ...authHeaders(), Accept: 'application/json' },
+            },
+        );
+    } catch {
+        throw new Error('Failed to fetch');
+    }
+    if (response.status === 404) return [];
+    if (!response.ok) throw new Error(await readApiError(response));
+    const data = (await response.json()) as ApiAnswer<RequirementVersion[] | null>;
+    return data.content ?? [];
+}
+
+export async function fetchRequirementVersionXml(
+    documentId: string,
+    commitId: string,
+): Promise<string> {
+    let response: Response;
+    try {
+        response = await fetch(
+            new URL(
+                `/requirements/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(
+                    commitId,
+                )}`,
+                apiEndpoint.value,
+            ),
+            {
+                headers: { ...authHeaders(), Accept: 'application/xml, application/json' },
+            },
+        );
+    } catch {
+        throw new Error('Failed to fetch');
+    }
+    if (!response.ok) throw new Error(await readApiError(response));
+    return await response.text();
 }
 
 export async function getStatus(): Promise<ApiStatus> {

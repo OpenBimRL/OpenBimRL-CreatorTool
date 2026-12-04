@@ -62,13 +62,20 @@
             <option v-for="[id, name] in modelOptions" :key="id" :value="id">{{ name }}</option>
         </select>
 
-        <span class="ml-auto truncate text-xs font-medium text-slate-500 dark:text-slate-400">{{
-            checkStatusText
-        }}</span>
+        <span
+            class="ml-auto flex min-w-0 items-center gap-2 truncate text-xs font-medium text-slate-500 dark:text-slate-400"
+        >
+            <span class="max-w-[14rem] truncate font-semibold text-slate-700 dark:text-slate-200">{{
+                activeDocumentLabel
+            }}</span>
+            <span aria-hidden="true">·</span>
+            <span class="truncate">{{ checkStatusText }}</span>
+        </span>
     </div>
 </template>
 
 <script setup lang="ts">
+import { activeDocumentLabel } from '@/modules/documentSession';
 import {
     CheckCircleIcon,
     CommandLineIcon,

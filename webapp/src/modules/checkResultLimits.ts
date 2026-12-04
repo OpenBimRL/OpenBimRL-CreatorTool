@@ -1,3 +1,4 @@
+import { checkStatusLabel } from './checkOutcomes';
 import type { VisualData } from './visualizer';
 
 export const TRUNCATED_RESULT_MARKER = '__openbimrl_truncated__' as const;
@@ -232,6 +233,9 @@ export function summarizeCheckContent(content: unknown, glb?: Uint8Array | null)
         }
     }
 
+    appendNamedOutcomes(lines, 'Sub checks', record.subChecks);
+    appendNamedOutcomes(lines, 'Result sets', record.resultSets);
+
     if (nodeResults && typeof nodeResults === 'object') {
         lines.push('Node result keys:');
         for (const key of Object.keys(nodeResults as Record<string, unknown>).slice(0, 20)) {
@@ -245,4 +249,31 @@ export function summarizeCheckContent(content: unknown, glb?: Uint8Array | null)
 
     lines.push('Full JSON omitted to keep the UI responsive.');
     return lines.join('\n');
+}
+
+function failurePreview(entry: object): string {
+    const record = entry as { failedRules?: unknown; failedItems?: unknown; rejected?: unknown };
+    const parts = [record.failedRules, record.failedItems, record.rejected]
+        .flatMap(value => (Array.isArray(value) ? value : []))
+        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+        .slice(0, 5);
+    return parts.length ? `failed: ${parts.join('; ')}` : '';
+}
+
+function appendNamedOutcomes(lines: string[], heading: string, value: unknown) {
+    if (!Array.isArray(value) || value.length === 0) return;
+    lines.push(`${heading}:`);
+    for (const entry of value.slice(0, 30)) {
+        if (!entry || typeof entry !== 'object') continue;
+        const item = entry as { name?: string; status?: string; detail?: string };
+        const name = item.name || heading.slice(0, -1);
+        const status = checkStatusLabel(item.status ?? '');
+        const detail = item.detail?.trim().split('\n')[0];
+        lines.push(detail ? `  - ${name}: ${status} — ${detail}` : `  - ${name}: ${status}`);
+        const failures = failurePreview(entry);
+        if (failures) lines.push(`    ${failures}`);
+    }
+    if (value.length > 30) {
+        lines.push(`  …and ${value.length - 30} more`);
+    }
 }
