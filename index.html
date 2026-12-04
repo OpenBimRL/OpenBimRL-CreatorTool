@@ -2,6 +2,11 @@
 <html lang="en">
     <head>
         <meta charset="UTF-8" />
+        <!-- Read once, when the polyfill script runs. Installs XSLTProcessor only if the browser has none. -->
+        <script>
+            window.xsltUsePolyfillOnlyIfNeeded = true;
+        </script>
+        <script src="/xslt-polyfill.min.js" charset="utf-8"></script>
         <!-- Must run before ES modules: three.webgpu reads self.GPUShaderStage at import time. -->
         <script>
             if (typeof globalThis.GPUShaderStage === 'undefined') {
@@ -17,8 +22,8 @@
             rel="stylesheet"
         />
         <title>OpenBIMRL-Creator</title>
-      <script type="module" crossorigin src="/assets/index-39GwfB7L.js"></script>
-      <link rel="stylesheet" crossorigin href="/assets/index-3rhQLrCG.css">
+      <script type="module" crossorigin src="/assets/index-Dgo9Bb_-.js"></script>
+      <link rel="stylesheet" crossorigin href="/assets/index-Cd0TI7Z7.css">
     </head>
     <body>
         <div id="app"></div>
