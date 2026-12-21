@@ -1,6 +1,6 @@
 <template>
     <div
-        class="relative z-30 flex h-10 min-h-10 items-center gap-2 border-b border-slate-200/80 bg-white/90 px-2 backdrop-blur-sm dark:border-slate-800 dark:bg-default-dark/90"
+        class="relative flex h-10 min-h-10 items-center gap-2 border-b border-slate-200/80 bg-white/90 px-2 backdrop-blur-sm dark:border-slate-800 dark:bg-default-dark/90"
     >
         <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
             <div
